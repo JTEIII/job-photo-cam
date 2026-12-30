@@ -1,12 +1,13 @@
 {
   "name": "job-photo-cam",
   "private": true,
-  "version": "0.1.4",
+  "version": "0.1.5",
   "type": "module",
   "description": "Phone-first PWA that captures job-site photos and videos and uploads them to Google Drive.",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:release": "node scripts/check-release-env.mjs && tsc --noEmit && vite build",
     "preview": "vite preview",
     "lint": "eslint .",
     "test": "vitest run",

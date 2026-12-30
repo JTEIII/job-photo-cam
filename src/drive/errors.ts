@@ -12,6 +12,8 @@ export const RATE_LIMIT_MESSAGE = "Google Drive asked the app to slow down. This
 
 export const GENERIC_WRITE_FAILURE_MESSAGE = "Drive refused this upload. This file was not uploaded.";
 
+export const OUTSIDE_JOBS_ROOT_MESSAGE = "This folder is outside your Jobs folders. Pick a job again.";
+
 export type ParsedDriveError = {
   message: string;
   reason?: string;
@@ -23,6 +25,7 @@ const PERMANENT_UPLOAD_REASONS = new Set([
   "appNotAuthorizedToFile",
   "insufficientFilePermissions",
   "notFound",
+  "outsideJobsRoot",
 ]);
 
 export function isPermanentUploadFailure(status: number, reason?: string): boolean {
@@ -47,7 +50,8 @@ export async function parseDriveErrorResponse(response: Response): Promise<Parse
 export function explainDriveWriteError(status: number, reason?: string, rawMessage?: string): string {
   if (status === 401) return "Google sign-in expired. Tap Sign in again.";
   if (reason === "storageQuotaExceeded") return STORAGE_QUOTA_MESSAGE;
-  if (reason === "rateLimitExceeded" || reason === "userRateLimitExceeded") return RATE_LIMIT_MESSAGE;
+  if (status === 429 || reason === "rateLimitExceeded" || reason === "userRateLimitExceeded") return RATE_LIMIT_MESSAGE;
+  if (status >= 500) return "Google Drive had a temporary problem. This file was not uploaded. Tap Retry in a moment.";
   if (reason === "appNotAuthorizedToFile") return PARENT_FOLDER_DENIED_MESSAGE;
   if (reason === "insufficientFilePermissions") return ACCOUNT_CANNOT_ADD_MESSAGE;
   if (reason === "notFound" || status === 404) return FOLDER_NOT_FOUND_MESSAGE;

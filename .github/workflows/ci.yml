@@ -45,7 +45,8 @@ jobs:
         env:
           VITE_BASE: /job-photo-cam/preview/
           VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
-        run: npm run build
+          VITE_JOBS_ROOT_ID: ${{ vars.VITE_JOBS_ROOT_ID }}
+        run: npm run build:release
       - name: Publish preview folder only
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

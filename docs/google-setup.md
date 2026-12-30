@@ -95,11 +95,14 @@ For a local run, create a file named `.env` in the project folder:
 
 ```
 VITE_GOOGLE_CLIENT_ID=paste-your-client-id-here
+VITE_JOBS_ROOT_ID=paste-your-parent-folder-id-here
 ```
 
-Restart the app after saving that file. If the Client ID is missing, Job Photo Cam shows a setup screen instead of Google sign-in.
+`VITE_JOBS_ROOT_ID` is the Drive folder ID of the **parent** folder that holds year folders such as `2026 Properties` and, next year, `2027 Properties`. Each job sits under its year, for example `2026 Properties/123 Example St/Photos`. Do not put a real folder ID in the project files. For a hosted build, set `VITE_JOBS_ROOT_ID` as a GitHub repo variable.
 
-When hosting is chosen later, the same Client ID is baked in at build time. Add that hosted address to Authorized JavaScript origins first.
+Restart the app after saving that file. If the Client ID is missing, Job Photo Cam shows a setup screen instead of Google sign-in. If the Jobs parent ID is set, the app uses that folder and does not browse Drive or ask you to paste a link. Leave `VITE_JOBS_ROOT_ID` blank only for local fallback picking.
+
+When hosting is chosen later, the same Client ID and Jobs parent ID are baked in at build time. Hosted builds must use `npm run build:release`, which fails if either value is missing. Add that hosted address to Authorized JavaScript origins first. A new year folder under the parent shows up with no rebuild.
 
 ## 7. First sign-in on the phone
 
@@ -107,6 +110,6 @@ When hosting is chosen later, the same Client ID is baked in at build time. Add 
 2. Tap **Sign in with Google**.
 3. Choose the test-user account.
 4. Allow the two Drive permissions.
-5. In Settings, pick the Jobs folder (browse, or paste the folder link from Drive).
+5. If this build has no Jobs parent ID, open Settings and pick the parent folder that holds year folders such as `2026 Properties`.
 
 If Google says the app is not verified, that is expected in Testing. Continue only if you are signed in as the test user you added.

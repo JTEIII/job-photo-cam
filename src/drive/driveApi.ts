@@ -1,8 +1,9 @@
 import { FOLDER_MIME } from "../config";
+import { isYearFolderName, sortYearFoldersNewestFirst } from "../lib/jobs";
 import { sleep } from "../lib/time";
 import { getAccessToken } from "./googleAuth";
 import { parseDriveErrorResponse } from "./errors";
-import type { DriveItem } from "../types";
+import type { DriveItem, JobYearGroup } from "../types";
 
 const DRIVE = "https://www.googleapis.com/drive/v3";
 
@@ -31,12 +32,16 @@ async function readError(response: Response): Promise<{ message: string; reason?
   return parseDriveErrorResponse(response);
 }
 
+export function escapeDriveQueryValue(value: string): string {
+  return value.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+}
+
 export async function getDriveItem(id: string): Promise<DriveItem> {
   const params = new URLSearchParams({
-    fields: "id,name,mimeType,webViewLink,trashed",
+    fields: "id,name,mimeType,webViewLink,trashed,modifiedTime,parents",
     supportsAllDrives: "true",
   });
-  const response = await driveFetch(`${DRIVE}/files/${encodeURIComponent(id)}?${params}`);
+  const response = await driveFetch(`${DRIVE}/files/${encodeURIComponent(id)}?${params}`, { cache: "no-store" });
   if (!response.ok) {
     const parsed = await readError(response);
     throw new DriveError(parsed.message, response.status, parsed.reason);
@@ -49,8 +54,8 @@ export async function listChildren(folderId: string): Promise<DriveItem[]> {
   let pageToken = "";
   do {
     const params = new URLSearchParams({
-      q: `'${folderId.replace(/'/g, "\\'")}' in parents and trashed = false`,
-      fields: "nextPageToken, files(id, name, mimeType, webViewLink)",
+      q: `'${escapeDriveQueryValue(folderId)}' in parents and trashed = false`,
+      fields: "nextPageToken, files(id, name, mimeType, webViewLink, modifiedTime)",
       pageSize: "1000",
       orderBy: "name_natural",
       supportsAllDrives: "true",
@@ -81,7 +86,7 @@ export async function listFileNames(folderId: string): Promise<string[]> {
 }
 
 export async function findFileByClientId(clientId: string): Promise<DriveItem | null> {
-  const safe = clientId.replace(/'/g, "\\'");
+  const safe = escapeDriveQueryValue(clientId);
   const params = new URLSearchParams({
     q: `appProperties has { key='jobPhotoCamId' and value='${safe}' } and trashed = false`,
     fields: "files(id, name, mimeType, webViewLink)",
@@ -116,4 +121,86 @@ export async function findFileByClientIdWithBackoff(
 export async function findPhotosFolder(jobFolderId: string): Promise<DriveItem | null> {
   const folders = await listFolders(jobFolderId);
   return folders.find((folder) => folder.name.toLowerCase() === "photos") ?? null;
+}
+
+export function sortJobsNewestFirst(jobs: DriveItem[]): DriveItem[] {
+  return [...jobs].sort((left, right) => {
+    const leftTime = left.modifiedTime ?? "";
+    const rightTime = right.modifiedTime ?? "";
+    if (leftTime !== rightTime) return rightTime.localeCompare(leftTime);
+    return left.name.localeCompare(right.name);
+  });
+}
+
+export async function listCurrentJobs(yearFolderId: string): Promise<DriveItem[]> {
+  const folders = await listFolders(yearFolderId);
+  const current: DriveItem[] = [];
+  await Promise.all(
+    folders.map(async (folder) => {
+      const photos = await findPhotosFolder(folder.id);
+      if (photos) current.push(folder);
+    }),
+  );
+  return sortJobsNewestFirst(current);
+}
+
+export async function listYearFolders(parentId: string): Promise<DriveItem[]> {
+  const folders = await listFolders(parentId);
+  return sortYearFoldersNewestFirst(folders.filter((folder) => isYearFolderName(folder.name)));
+}
+
+export async function listJobsByYear(parentId: string): Promise<JobYearGroup[]> {
+  const years = await listYearFolders(parentId);
+  return Promise.all(
+    years.map(async (year) => ({
+      year,
+      jobs: await listCurrentJobs(year.id),
+    })),
+  );
+}
+
+export const MAX_PARENT_WALK_DEPTH = 20;
+
+function isLiveFolder(item: DriveItem): boolean {
+  return item.mimeType === FOLDER_MIME && !item.trashed;
+}
+
+export async function isFolderInsideRoot(
+  folderId: string,
+  rootId: string,
+  memo?: Map<string, boolean>,
+): Promise<boolean> {
+  if (!folderId || !rootId) return false;
+  if (memo?.has(folderId)) return memo.get(folderId) === true;
+
+  const seen = new Set<string>();
+  const walked: string[] = [];
+  let current = folderId;
+
+  const remember = (inside: boolean): boolean => {
+    if (memo) {
+      for (const id of walked) memo.set(id, inside);
+    }
+    return inside;
+  };
+
+  while (current && !seen.has(current)) {
+    if (memo?.has(current)) return remember(memo.get(current) === true);
+    if (walked.length >= MAX_PARENT_WALK_DEPTH) return remember(false);
+    seen.add(current);
+    walked.push(current);
+    let item: DriveItem;
+    try {
+      item = await getDriveItem(current);
+    } catch (error) {
+      if (error instanceof DriveError && (error.status === 404 || error.status === 403)) return remember(false);
+      throw error;
+    }
+    if (!isLiveFolder(item)) return remember(false);
+    if (current === rootId) return remember(true);
+    const parent = item.parents?.[0];
+    if (!parent) return remember(false);
+    current = parent;
+  }
+  return remember(false);
 }

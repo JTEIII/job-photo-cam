@@ -21,7 +21,7 @@ vi.mock("../../src/drive/upload", () => ({
 import { DriveError } from "../../src/drive/driveApi";
 import { PARENT_FOLDER_DENIED_MESSAGE, STORAGE_QUOTA_MESSAGE } from "../../src/drive/errors";
 import { uploadBlobResumable } from "../../src/drive/upload";
-import { processQueue, resetRetryBackoff, retryFile } from "../../src/queue/uploader";
+import { TRANSIENT_DRIVE_RETRY_LIMIT, processQueue, resetRetryBackoff, retryFile } from "../../src/queue/uploader";
 
 const batch: QueueBatch = {
   id: "batch-1",
@@ -109,6 +109,27 @@ describe("failed upload retries", () => {
     await processQueue();
     expect(uploadBlobResumable).toHaveBeenCalledTimes(1);
     expect((await getFile("file-quota"))?.error).toBe(STORAGE_QUOTA_MESSAGE);
+  });
+
+  it("stops auto-retrying rate-limit and server errors after eight tries", async () => {
+    vi.mocked(uploadBlobResumable).mockRejectedValue(new DriveError("slow down", 429, "rateLimitExceeded"));
+    await saveBatchWithFiles(batch, [file("file-rate")]);
+    for (let attempt = 0; attempt < TRANSIENT_DRIVE_RETRY_LIMIT; attempt += 1) {
+      clock += 10 * 60_000;
+      await processQueue();
+    }
+    expect(uploadBlobResumable).toHaveBeenCalledTimes(TRANSIENT_DRIVE_RETRY_LIMIT);
+    expect((await getFile("file-rate"))?.permanentFailure).toBe(true);
+    clock += 10 * 60_000;
+    await processQueue();
+    expect(uploadBlobResumable).toHaveBeenCalledTimes(TRANSIENT_DRIVE_RETRY_LIMIT);
+
+    vi.mocked(uploadBlobResumable).mockResolvedValue({
+      id: "drive-new",
+      webViewLink: "https://drive.google.com/file/d/drive-new",
+    });
+    await retryFile("file-rate");
+    expect((await getFile("file-rate"))?.status).toBe("done");
   });
 
   it("resets transient backoff when the phone comes back online", async () => {

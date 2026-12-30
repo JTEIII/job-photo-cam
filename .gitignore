@@ -1,6 +1,8 @@
 node_modules
 dist
+dist-e2e
 dist-setup
+dist-unlocked
 coverage
 playwright-report
 test-results

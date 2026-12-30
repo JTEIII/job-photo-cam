@@ -9,7 +9,7 @@ describe("Drive scopes", () => {
     expect(DRIVE_SCOPES.split(" ")).not.toContain("https://www.googleapis.com/auth/drive");
   });
 
-  it("ships as 0.1.4", () => {
-    expect(APP_VERSION).toBe("0.1.4");
+  it("ships as 0.1.5", () => {
+    expect(APP_VERSION).toBe("0.1.5");
   });
 });

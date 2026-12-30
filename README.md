@@ -2,13 +2,13 @@
 
 Job Photo Cam is a phone-first web app for taking job-site photos and videos and sending them straight into the right Google Drive folder. It is meant to be added to an iPhone Home Screen. The goal is simple: job photos never land in the camera roll, so there is nothing to clean up later.
 
-This build is version **0.1.4**. The web app is not published.
+This build is version **0.1.5**. The web app is not published.
 
 ## What it does
 
 1. Sign in with Google in the browser.
-2. Pick a root **Jobs** folder once. The app remembers it on this phone.
-3. Choose a job (a subfolder named by street address) and a phase folder under `Photos`, including nested folders such as `Photos/10 Framing/Drywall`.
+2. Use the parent folder set in `VITE_JOBS_ROOT_ID`. That folder holds year folders such as `2026 Properties`. A new year folder appears on its own, with no rebuild.
+3. Choose a job from those year folders. Only job folders with a `Photos` subfolder are listed, newest year first. Then pick a phase folder under `Photos`, including nested folders such as `Photos/10 Framing/Drywall`.
 4. Take several photos or videos with the rear camera.
 5. Optionally add a note for the batch.
 6. Upload into that Drive folder. If there is no signal, the batch stays on the phone and uploads when the app is open and back online.
@@ -18,7 +18,8 @@ Recent job and phase picks are saved for one-tap reuse.
 ## What it reads
 
 - The Google Client ID from `VITE_GOOGLE_CLIENT_ID`.
-- Folder names and file names in Drive, so it can list jobs and phases and pick the next file number.
+- The parent Jobs folder ID from `VITE_JOBS_ROOT_ID`.
+- Folder names and file names in Drive, so it can list year folders, jobs, and phases and pick the next file number.
 - The camera, only while you are on the capture screen.
 
 ## What it changes
@@ -26,7 +27,7 @@ Recent job and phase picks are saved for one-tap reuse.
 - It **adds files** to the phase folder you picked.
 - Each file is named like `123_example_st_framing_drywall_02.jpg`. The number continues after the highest existing number in that folder.
 - If you typed a note, that note is stored in each uploaded file’s Drive **description**, so another tool can read it later.
-- It remembers the Jobs folder, recent picks, and any not-yet-uploaded batch **on this phone only**.
+- It remembers the Jobs parent folder, hidden jobs, recent picks, and any not-yet-uploaded batch **on this phone only**.
 
 ## What it never does
 
@@ -83,7 +84,7 @@ If Drive refuses a parent folder, that file stays on the queue with a clear erro
 ## Setup
 
 1. Follow [docs/google-setup.md](docs/google-setup.md) to create a Google Cloud project and a Web OAuth client.
-2. Copy `.env.example` to `.env` and set `VITE_GOOGLE_CLIENT_ID` to that client ID.
+2. Copy `.env.example` to `.env` and set `VITE_GOOGLE_CLIENT_ID` to that client ID. Set `VITE_JOBS_ROOT_ID` to the parent folder ID that holds year folders such as `2026 Properties`. Leave the Jobs folder ID blank only for local fallback picking.
 3. Install and run:
 
 ```bash
@@ -91,14 +92,14 @@ npm install
 npm run dev
 ```
 
-4. Open the app in Safari on the iPhone, sign in, and pick the Jobs folder.
+4. Open the app in Safari on the iPhone and sign in. If `VITE_JOBS_ROOT_ID` is set, the app uses that parent folder and does not browse Drive.
 5. To keep it on the Home Screen: Share → Add to Home Screen.
 
 If the Client ID is missing, the app shows a setup screen instead of a broken sign-in button.
 
 ### Hosting under a subpath
 
-Set `VITE_BASE` when you build, for example `VITE_BASE=/job-photo-cam/`. Do not publish until hosting is chosen and approved.
+Set `VITE_BASE` when you build, for example `VITE_BASE=/job-photo-cam/`. Hosted builds must use `npm run build:release`. That command fails if `VITE_GOOGLE_CLIENT_ID` or `VITE_JOBS_ROOT_ID` is missing. Plain `npm run build` stays available for local work and browser tests. Do not publish until hosting is chosen and approved. Hosted builds should read the Client ID and Jobs parent ID from GitHub repo variables, never from committed files.
 
 ## iPhone limits
 
@@ -107,6 +108,8 @@ Set `VITE_BASE` when you build, for example `VITE_BASE=/job-photo-cam/`. Do not 
 - Poor signal is expected. Failed files stay in the queue with a Retry button. A retry looks up the file’s own ID first, so it does not create a duplicate.
 - Temporary upload failures wait, then try again with a longer gap each time. Permanent Drive errors, such as a full Drive or a folder this app cannot write to, stay Failed until you tap Retry.
 - If a tab closes or reloads during upload, the shot returns to the queue on its own. If Drive may already have the file, the queue shows Checking Drive and keeps looking it up before sending it again. If that wait ends and the file is still not found, the shot is uploaded again and the queue shows Possible duplicate, check Drive.
+- Hide a finished job on this phone with Hide, or with a long-press. Show hidden brings it back. Drive is unchanged. If that job still has uploads waiting, the app asks before hiding it.
+- When a Jobs parent folder is set, uploads and Recent picks must stay inside that folder. A shot aimed outside it stays Failed and is not uploaded.
 
 ## Tests
 
@@ -116,6 +119,7 @@ npm test
 npx playwright install
 npm run test:e2e
 npm run build
+npm run build:release
 ```
 
 Unit tests and browser tests mock Google. They do not use a real Google account or real Drive data.

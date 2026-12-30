@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.1.5
+
+- Lock the Jobs parent folder from `VITE_JOBS_ROOT_ID` at build time. When that ID is set, the app uses it automatically and does not browse Drive, pick a root, or paste a folder link. Leave it blank only for the local fallback picker.
+- Treat that parent as the folder that holds year folders named like `2026 Properties`. List those years newest first, including a new year folder with no rebuild. Show jobs from every year, grouped by year, with a year filter. Keep only job folders that contain `Photos`, newest-modified first. Phase picking still starts at that job’s `Photos` folder and keeps nested folders.
+- Hide a finished job on this phone. Hidden jobs stay in Drive. Show hidden brings them back.
+- Build browser tests into a separate folder so they do not overwrite the production `dist`.
+- When a Jobs parent folder is set, check each upload target and Recent pick by walking Drive parents up to that root. Folders outside the root stay Failed with “This folder is outside your Jobs folders. Pick a job again.” and are never uploaded. Old Recent entries outside the root are dropped.
+- Recheck those Drive parents fresh on every upload attempt and Retry. A folder moved outside the Jobs parent after a shot was queued cannot upload on a later Retry.
+- Check Recents against the Jobs parent once at start or after sign-in, and again only when a Recent is picked. Queue updates and the idle timer no longer walk every Recent.
+- Check a queued folder is inside the Jobs parent before listing it for file names. A trashed Jobs parent fails closed. Startup Recents share parent reads for that one walk. Rate-limit and server errors stop auto-retry after 8 tries and stay Failed until Retry is tapped.
+- Add `npm run build:release`, which fails if `VITE_GOOGLE_CLIENT_ID` or `VITE_JOBS_ROOT_ID` is missing. Hosted builds must use that command.
+
 ## v0.1.4
 
 - Correct the stuck-upload note: recovery is the reclaim sweep, the sessionStorage claim owner, and releasing this tab’s claim on pagehide. The cause of the extra reload seen in review is unknown. The same stall was reproduced on the production build, with no Vite dev reload.

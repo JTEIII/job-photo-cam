@@ -2,6 +2,9 @@ import type { JobsRoot, RecentPick } from "../types";
 
 type Props = {
   jobsRoot?: JobsRoot;
+  jobsRootError?: string;
+  jobsError?: string;
+  rootLocked: boolean;
   recents: RecentPick[];
   pendingCount: number;
   online: boolean;
@@ -13,6 +16,9 @@ type Props = {
 
 export function HomeScreen({
   jobsRoot,
+  jobsRootError,
+  jobsError,
+  rootLocked,
   recents,
   pendingCount,
   online,
@@ -36,10 +42,12 @@ export function HomeScreen({
         </button>
       ) : null}
       <section className="card stack">
-        <p className="muted">Jobs folder</p>
-        <strong>{jobsRoot ? jobsRoot.name : "Not chosen yet"}</strong>
-        {!jobsRoot ? (
-          <p>Open Settings and pick your Jobs folder once. After that, just choose a job and shoot.</p>
+        <p className="muted">Jobs parent folder</p>
+        <strong data-testid="home-jobs-root">{jobsRoot ? jobsRoot.name : rootLocked ? "Loading…" : "Not chosen yet"}</strong>
+        {jobsRootError ? <div className="banner offline">{jobsRootError}</div> : null}
+        {jobsError ? <div className="banner offline">{jobsError}</div> : null}
+        {!jobsRoot && !rootLocked ? (
+          <p>Open Settings and pick the parent folder that holds year folders such as 2026 Properties.</p>
         ) : null}
       </section>
       {recents.length > 0 ? (
@@ -65,7 +73,7 @@ export function HomeScreen({
           </div>
         </section>
       ) : null}
-      <button type="button" data-testid="choose-job" onClick={onChooseJob} disabled={!jobsRoot}>
+      <button type="button" data-testid="choose-job" onClick={onChooseJob} disabled={!jobsRoot || Boolean(jobsRootError)}>
         Choose a job
       </button>
     </main>

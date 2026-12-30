@@ -8,6 +8,7 @@ type DriveFile = {
   description?: string;
   appProperties?: Record<string, string>;
   webViewLink?: string;
+  modifiedTime?: string;
 };
 
 const FOLDER = "application/vnd.google-apps.folder";
@@ -22,12 +23,41 @@ export function createFakeDrive(): FakeDrive {
   return {
     files: [
       { id: "jobs-root", name: "Jobs", mimeType: FOLDER, parents: ["root"] },
-      { id: "job-1", name: "123 Example St", mimeType: FOLDER, parents: ["jobs-root"] },
+      { id: "year-2026", name: "2026 Properties", mimeType: FOLDER, parents: ["jobs-root"] },
+      { id: "year-2025", name: "2025 Properties", mimeType: FOLDER, parents: ["jobs-root"] },
+      { id: "archive", name: "Archive", mimeType: FOLDER, parents: ["jobs-root"] },
+      {
+        id: "job-1",
+        name: "123 Example St",
+        mimeType: FOLDER,
+        parents: ["year-2026"],
+        modifiedTime: "2026-12-20T12:00:00.000Z",
+      },
+      {
+        id: "job-older",
+        name: "45 Sample Rd",
+        mimeType: FOLDER,
+        parents: ["year-2026"],
+        modifiedTime: "2026-06-01T12:00:00.000Z",
+      },
+      { id: "photos-older", name: "Photos", mimeType: FOLDER, parents: ["job-older"] },
+      { id: "job-nophotos", name: "Office Notes", mimeType: FOLDER, parents: ["year-2026"] },
+      {
+        id: "job-prior",
+        name: "88 Sample Ave",
+        mimeType: FOLDER,
+        parents: ["year-2025"],
+        modifiedTime: "2025-11-01T12:00:00.000Z",
+      },
+      { id: "photos-prior", name: "Photos", mimeType: FOLDER, parents: ["job-prior"] },
+      { id: "phase-prior", name: "01 Planning", mimeType: FOLDER, parents: ["photos-prior"] },
       { id: "photos-1", name: "Photos", mimeType: FOLDER, parents: ["job-1"] },
       { id: "phase-planning", name: "01 Planning", mimeType: FOLDER, parents: ["photos-1"] },
       { id: "phase-framing", name: "10 Framing", mimeType: FOLDER, parents: ["photos-1"] },
       { id: "phase-drywall", name: "Drywall", mimeType: FOLDER, parents: ["phase-framing"] },
       { id: "phase-closing", name: "23 Closing", mimeType: FOLDER, parents: ["photos-1"] },
+      { id: "personal", name: "Personal", mimeType: FOLDER, parents: ["root"] },
+      { id: "personal-phase", name: "Notes", mimeType: FOLDER, parents: ["personal"] },
       {
         id: "existing-1",
         name: "123_example_st_framing_drywall_01.jpg",
@@ -94,6 +124,7 @@ export async function mockGoogle(target: Page | BrowserContext, drive: FakeDrive
           id: file.id,
           name: file.name,
           mimeType: file.mimeType,
+          modifiedTime: file.modifiedTime,
           webViewLink: file.webViewLink || `https://drive.google.com/file/d/${file.id}`,
         })),
       });

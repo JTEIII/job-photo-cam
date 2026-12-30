@@ -2,9 +2,11 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, rmSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 
-const mode = process.argv[2] === "setup" ? "setup" : "main";
+const requested = process.argv[2];
+const mode = requested === "setup" || requested === "unlocked" ? requested : "main";
 const lockDir = "node_modules/.e2e-build-lock";
 const clientId = "test-client-id.apps.googleusercontent.com";
+const jobsRootId = "jobs-root";
 
 async function withLock(fn) {
   for (;;) {
@@ -36,5 +38,15 @@ await withLock(async () => {
     run("npx vite build --outDir dist-setup", { VITE_GOOGLE_CLIENT_ID: "" });
     return;
   }
-  run("npx tsc --noEmit && npx vite build --outDir dist", { VITE_GOOGLE_CLIENT_ID: clientId });
+  if (mode === "unlocked") {
+    run("npx tsc --noEmit && npx vite build --outDir dist-unlocked", {
+      VITE_GOOGLE_CLIENT_ID: clientId,
+      VITE_JOBS_ROOT_ID: "",
+    });
+    return;
+  }
+  run("npx tsc --noEmit && npx vite build --outDir dist-e2e", {
+    VITE_GOOGLE_CLIENT_ID: clientId,
+    VITE_JOBS_ROOT_ID: jobsRootId,
+  });
 });

@@ -73,6 +73,24 @@ export async function setJobsRoot(root: JobsRoot): Promise<void> {
   await kvSet("jobsRoot", root);
 }
 
+export async function getHiddenJobIds(): Promise<string[]> {
+  return (await kvGet<string[]>("hiddenJobs")) ?? [];
+}
+
+export async function hideJob(jobId: string): Promise<string[]> {
+  const current = await getHiddenJobIds();
+  if (current.includes(jobId)) return current;
+  const next = [...current, jobId];
+  await kvSet("hiddenJobs", next);
+  return next;
+}
+
+export async function unhideJob(jobId: string): Promise<string[]> {
+  const next = (await getHiddenJobIds()).filter((id) => id !== jobId);
+  await kvSet("hiddenJobs", next);
+  return next;
+}
+
 export async function getRecents(): Promise<RecentPick[]> {
   return (await kvGet<RecentPick[]>("recents")) ?? [];
 }
@@ -81,6 +99,33 @@ export async function rememberRecent(pick: RecentPick): Promise<void> {
   const current = await getRecents();
   const next = [pick, ...current.filter((item) => item.folderId !== pick.folderId)].slice(0, 8);
   await kvSet("recents", next);
+}
+
+export async function saveRecents(recents: RecentPick[]): Promise<void> {
+  await kvSet("recents", recents);
+}
+
+export async function updateRecents(mutator: (current: RecentPick[]) => RecentPick[]): Promise<RecentPick[]> {
+  const db = await openDb();
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction("kv", "readwrite");
+      const store = tx.objectStore("kv");
+      const req = store.get("recents");
+      let next: RecentPick[] = [];
+      req.onsuccess = () => {
+        const row = req.result as KvRow | undefined;
+        const current = (row?.value as RecentPick[] | undefined) ?? [];
+        next = mutator(current);
+        store.put({ key: "recents", value: next });
+      };
+      tx.oncomplete = () => resolve(next);
+      tx.onerror = () => reject(tx.error ?? new Error("Could not update recent picks"));
+      req.onerror = () => reject(req.error ?? new Error("Could not read recent picks"));
+    });
+  } finally {
+    db.close();
+  }
 }
 
 export async function saveBatch(batch: QueueBatch): Promise<void> {

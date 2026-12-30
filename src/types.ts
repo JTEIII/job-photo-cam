@@ -4,11 +4,18 @@ export type DriveItem = {
   mimeType: string;
   webViewLink?: string;
   trashed?: boolean;
+  modifiedTime?: string;
+  parents?: string[];
 };
 
 export type JobsRoot = {
   id: string;
   name: string;
+};
+
+export type JobYearGroup = {
+  year: DriveItem;
+  jobs: DriveItem[];
 };
 
 export type PhasePick = {

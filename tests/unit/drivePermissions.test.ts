@@ -23,7 +23,8 @@ describe("Drive parent-folder permissions", () => {
     expect(explainDriveWriteError(404, "notFound")).toBe(FOLDER_NOT_FOUND_MESSAGE);
     expect(explainDriveWriteError(403, "insufficientFilePermissions")).toBe(ACCOUNT_CANNOT_ADD_MESSAGE);
     expect(explainDriveWriteError(403, "storageQuotaExceeded")).toBe(STORAGE_QUOTA_MESSAGE);
-    expect(explainDriveWriteError(500, undefined, "backend error")).toBe("backend error");
+    expect(explainDriveWriteError(429, "rateLimitExceeded")).toContain("slow down");
+    expect(explainDriveWriteError(503)).toContain("temporary problem");
     expect(PARENT_FOLDER_DENIED_MESSAGE).not.toContain("Nothing was uploaded.");
   });
 

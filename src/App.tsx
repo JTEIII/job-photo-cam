@@ -1,23 +1,30 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { getGoogleClientId } from "./config";
-import { findPhotosFolder, getDriveItem, listFolders } from "./drive/driveApi";
+import { getConfiguredJobsRootId, getGoogleClientId, isJobsRootLocked } from "./config";
+import { findPhotosFolder, getDriveItem, isFolderInsideRoot, listFolders, listJobsByYear } from "./drive/driveApi";
+import { OUTSIDE_JOBS_ROOT_MESSAGE } from "./drive/errors";
 import { getCachedToken, requestAccessToken, signOut } from "./drive/googleAuth";
 import { parseDriveFolderId } from "./lib/folderLink";
 import {
+  getHiddenJobIds,
   getJobsRoot,
   getRecents,
+  hideJob,
   listBatches,
   listFiles,
   rememberRecent,
   saveBatchWithFiles,
+  saveRecents,
   setJobsRoot,
+  unhideJob,
 } from "./lib/idb";
 import { newId } from "./lib/ids";
+import { pruneRecentsOutsideRoot, visibleRecents } from "./lib/jobs";
 import { jobSlug, phaseSlug } from "./lib/slug";
 import { onQueueChange, processQueue, retryFailed, retryFile, startQueueListeners } from "./queue/uploader";
 import type {
   CapturedMedia,
   DriveItem,
+  JobYearGroup,
   JobsRoot,
   PhasePick,
   QueueBatch,
@@ -41,15 +48,18 @@ const MY_DRIVE: DriveItem = { id: "root", name: "My Drive", mimeType: "applicati
 
 export default function App() {
   const clientId = getGoogleClientId();
+  const rootLocked = isJobsRootLocked();
   const [screen, setScreen] = useState<Screen>("home");
   const [help, setHelp] = useState(false);
   const [signedIn, setSignedIn] = useState(Boolean(getCachedToken()));
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string>();
   const [jobsRoot, setJobsRootState] = useState<JobsRoot>();
+  const [jobsRootError, setJobsRootError] = useState<string>();
+  const [hiddenJobIds, setHiddenJobIds] = useState<string[]>([]);
   const [recents, setRecents] = useState<RecentPick[]>([]);
   const [online, setOnline] = useState(typeof navigator === "undefined" ? true : navigator.onLine);
-  const [jobs, setJobs] = useState<DriveItem[]>([]);
+  const [jobYears, setJobYears] = useState<JobYearGroup[]>([]);
   const [jobsBusy, setJobsBusy] = useState(false);
   const [jobsError, setJobsError] = useState<string>();
   const [browseStack, setBrowseStack] = useState<DriveItem[]>([MY_DRIVE]);
@@ -70,37 +80,63 @@ export default function App() {
   const [success, setSuccess] = useState<{ pick: PhasePick; count: number }>();
   const [savingBatch, setSavingBatch] = useState(false);
   const savingBatchRef = useRef(false);
+  const unverifiedRecentFolders = useRef(new Set<string>());
 
-  const refreshLocal = useCallback(async () => {
-    const [root, recent, nextBatches, nextFiles] = await Promise.all([
-      getJobsRoot(),
-      getRecents(),
-      listBatches(),
-      listFiles(),
-    ]);
-    setJobsRootState(root);
-    setRecents(recent);
+  const refreshQueue = useCallback(async () => {
+    const [nextBatches, nextFiles, hidden] = await Promise.all([listBatches(), listFiles(), getHiddenJobIds()]);
     setBatches(nextBatches);
     setFiles(nextFiles);
+    setHiddenJobIds(hidden);
+  }, []);
+
+  const refreshRootAndRecents = useCallback(async () => {
+    const [savedRoot, recent] = await Promise.all([getJobsRoot(), getRecents()]);
+    const configuredId = getConfiguredJobsRootId();
+    if (!configuredId) {
+      unverifiedRecentFolders.current = new Set();
+      setRecents(recent);
+      setJobsRootState(savedRoot);
+      setJobsRootError(undefined);
+      return;
+    }
+    if (!getCachedToken()) {
+      setRecents(recent);
+      setJobsRootState({ id: configuredId, name: savedRoot?.id === configuredId ? savedRoot.name : "Jobs" });
+      return;
+    }
+    const pruned = await pruneRecentsOutsideRoot(configuredId);
+    unverifiedRecentFolders.current = new Set(pruned.unverifiedFolderIds);
+    setRecents(pruned.recents);
+    try {
+      const item = await getDriveItem(configuredId);
+      const root = { id: item.id, name: item.name };
+      await setJobsRoot(root);
+      setJobsRootState(root);
+      setJobsRootError(undefined);
+    } catch (error) {
+      setJobsRootState({ id: configuredId, name: savedRoot?.id === configuredId ? savedRoot.name : "Jobs" });
+      setJobsRootError(error instanceof Error ? error.message : "Could not open the Jobs folder");
+    }
   }, []);
 
   useEffect(() => {
     const stopQueue = startQueueListeners();
     const stopListen = onQueueChange(() => {
-      void refreshLocal();
+      void refreshQueue();
     });
     const onOnline = () => setOnline(true);
     const onOffline = () => setOnline(false);
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
-    void refreshLocal();
+    void refreshQueue();
+    void refreshRootAndRecents();
     return () => {
       stopQueue();
       stopListen();
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
     };
-  }, [refreshLocal]);
+  }, [refreshQueue, refreshRootAndRecents]);
 
   const pendingCount = files.filter((file) => file.status !== "done").length;
 
@@ -116,6 +152,8 @@ export default function App() {
       await requestAccessToken("consent");
       setSignedIn(true);
       setScreen("home");
+      await refreshQueue();
+      await refreshRootAndRecents();
     } catch (error) {
       setAuthError(error instanceof Error ? error.message : "Sign-in failed");
     } finally {
@@ -134,7 +172,7 @@ export default function App() {
     setJobsBusy(true);
     setJobsError(undefined);
     try {
-      setJobs(await listFolders(jobsRoot.id));
+      setJobYears(await listJobsByYear(jobsRoot.id));
     } catch (error) {
       setJobsError(error instanceof Error ? error.message : "Could not load jobs");
     } finally {
@@ -201,6 +239,24 @@ export default function App() {
   }
 
   async function reuseRecent(recent: RecentPick) {
+    const configuredId = getConfiguredJobsRootId();
+    if (configuredId) {
+      try {
+        if (!(await isFolderInsideRoot(recent.folderId, configuredId))) {
+          const kept = (await getRecents()).filter((item) => item.folderId !== recent.folderId);
+          await saveRecents(kept);
+          setRecents(kept);
+          unverifiedRecentFolders.current.delete(recent.folderId);
+          setJobsError(OUTSIDE_JOBS_ROOT_MESSAGE);
+          return;
+        }
+        unverifiedRecentFolders.current.delete(recent.folderId);
+      } catch (error) {
+        unverifiedRecentFolders.current.add(recent.folderId);
+        setJobsError(error instanceof Error ? error.message : "Could not check that recent folder");
+        return;
+      }
+    }
     setPick(recent);
     setCaptures([]);
     setNote("");
@@ -223,9 +279,24 @@ export default function App() {
   }
 
   async function saveRoot(root: JobsRoot) {
+    if (rootLocked) return;
     await setJobsRoot(root);
     setJobsRootState(root);
     setScreen("home");
+  }
+
+  async function hideJobOnPhone(jobId: string) {
+    const pending = files.some((file) => {
+      if (file.status === "done") return false;
+      const batch = batches.find((item) => item.id === file.batchId);
+      return batch?.jobId === jobId;
+    });
+    if (pending && !window.confirm("This job still has uploads waiting. Hide it anyway?")) return;
+    setHiddenJobIds(await hideJob(jobId));
+  }
+
+  async function unhideJobOnPhone(jobId: string) {
+    setHiddenJobIds(await unhideJob(jobId));
   }
 
   async function pasteRoot(value: string) {
@@ -274,12 +345,25 @@ export default function App() {
       progress: 0,
     }));
     try {
+      const configuredId = getConfiguredJobsRootId();
+      if (configuredId && unverifiedRecentFolders.current.has(pick.folderId)) {
+        try {
+          if (!(await isFolderInsideRoot(pick.folderId, configuredId))) {
+            setJobsError(OUTSIDE_JOBS_ROOT_MESSAGE);
+            return;
+          }
+          unverifiedRecentFolders.current.delete(pick.folderId);
+        } catch (error) {
+          setJobsError(error instanceof Error ? error.message : "Could not check that folder");
+          return;
+        }
+      }
       await saveBatchWithFiles(batch, queueFiles);
       setSuccess({ pick, count: captures.length });
       setScreen("queue");
-      await refreshLocal();
+      await refreshQueue();
       await processQueue();
-      await refreshLocal();
+      await refreshQueue();
       const latest = (await listFiles()).filter((file) => file.batchId === batchId);
       if (latest.length > 0 && latest.every((file) => file.status === "done")) {
         setScreen("success");
@@ -301,6 +385,7 @@ export default function App() {
     return (
       <SettingsScreen
         jobsRoot={jobsRoot}
+        rootLocked={rootLocked}
         folders={browseFolders}
         pathLabel={browseStack.map((item) => item.name).join(" / ")}
         busy={browseBusy}
@@ -318,11 +403,14 @@ export default function App() {
   if (screen === "jobs") {
     return (
       <JobPicker
-        jobs={jobs}
+        groups={jobYears}
+        hiddenIds={hiddenJobIds}
         busy={jobsBusy}
         error={jobsError}
         onBack={() => setScreen("home")}
         onPick={(job) => void openJob(job)}
+        onHide={(jobId) => void hideJobOnPhone(jobId)}
+        onUnhide={(jobId) => void unhideJobOnPhone(jobId)}
       />
     );
   }
@@ -384,8 +472,8 @@ export default function App() {
         files={files}
         online={online}
         onBack={() => setScreen(success ? "success" : "home")}
-        onRetryAll={() => void retryFailed().then(refreshLocal)}
-        onRetryFile={(id) => void retryFile(id).then(refreshLocal)}
+        onRetryAll={() => void retryFailed().then(refreshQueue)}
+        onRetryFile={(id) => void retryFile(id).then(refreshQueue)}
       />
     );
   }
@@ -410,7 +498,10 @@ export default function App() {
   return (
     <HomeScreen
       jobsRoot={jobsRoot}
-      recents={recents}
+      jobsRootError={jobsRootError}
+      jobsError={jobsError}
+      rootLocked={rootLocked}
+      recents={visibleRecents(recents, hiddenJobIds)}
       pendingCount={pendingCount}
       online={online}
       onPickRecent={(recent) => void reuseRecent(recent)}

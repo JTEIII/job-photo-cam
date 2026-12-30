@@ -1,8 +1,17 @@
-import { DriveError, findFileByClientId, findFileByClientIdWithBackoff, getDriveItem, listFileNames } from "../drive/driveApi";
+import { getConfiguredJobsRootId } from "../config";
+import {
+  DriveError,
+  findFileByClientId,
+  findFileByClientIdWithBackoff,
+  getDriveItem,
+  isFolderInsideRoot,
+  listFileNames,
+} from "../drive/driveApi";
 import {
   explainDriveWriteError,
   isParentAccessFailure,
   isPermanentUploadFailure,
+  OUTSIDE_JOBS_ROOT_MESSAGE,
   PARENT_FOLDER_DENIED_MESSAGE,
 } from "../drive/errors";
 import { uploadBlobResumable } from "../drive/upload";
@@ -36,6 +45,7 @@ export const VERIFY_WINDOW_MS = 5 * 60_000;
 export const CLAIM_SWEEP_MS = 5_000;
 export const RETRY_BACKOFF_START_MS = 5_000;
 export const RETRY_BACKOFF_MAX_MS = 5 * 60_000;
+export const TRANSIENT_DRIVE_RETRY_LIMIT = 8;
 export const POSSIBLE_DUPLICATE_NOTE = "Possible duplicate, check Drive";
 const VERIFY_BACKOFF_MS = [0, 1_000, 2_000, 4_000, 8_000, 15_000, 30_000];
 const CLAIM_HEARTBEAT_MS = 10_000;
@@ -66,9 +76,15 @@ function isPending(file: QueueFile): boolean {
   return file.status === "failed" && shouldAutoRetry(file);
 }
 
+function isTransientDriveFailure(status: number, reason?: string): boolean {
+  if (status === 429 || status >= 500) return true;
+  return reason === "rateLimitExceeded" || reason === "userRateLimitExceeded";
+}
+
 async function markFailed(file: QueueFile, message: string, status: number, reason?: string): Promise<void> {
-  const permanent = isPermanentUploadFailure(status, reason);
   const retryAttempt = (file.retryAttempt ?? 0) + 1;
+  const exhausted = isTransientDriveFailure(status, reason) && retryAttempt >= TRANSIENT_DRIVE_RETRY_LIMIT;
+  const permanent = isPermanentUploadFailure(status, reason) || exhausted;
   await saveFile({
     ...file,
     status: "failed",
@@ -255,6 +271,12 @@ async function uploadOne(batch: QueueBatch, file: QueueFile, owner: string): Pro
       });
     }
 
+    const rootId = getConfiguredJobsRootId();
+    if (rootId && !(await isFolderInsideRoot(batch.folderId, rootId))) {
+      await markFailed(current, OUTSIDE_JOBS_ROOT_MESSAGE, 0, "outsideJobsRoot");
+      return;
+    }
+
     const result = await uploadBlobResumable({
       blob: current.blob,
       sessionUrl: current.sessionUrl,
@@ -360,6 +382,38 @@ export async function runQueuePass(): Promise<void> {
         await refreshBatchStatus(batch.id);
         continue;
       }
+      const rootId = getConfiguredJobsRootId();
+      if (rootId) {
+        try {
+          const inside = await isFolderInsideRoot(batch.folderId, rootId);
+          if (!inside) {
+            for (const file of pending) {
+              await markFailed(file, OUTSIDE_JOBS_ROOT_MESSAGE, 0, "outsideJobsRoot");
+            }
+            await refreshBatchStatus(batch.id);
+            emit();
+            continue;
+          }
+        } catch (error) {
+          const message =
+            error instanceof DriveError
+              ? explainDriveWriteError(error.status, error.reason, error.message)
+              : error instanceof Error
+                ? error.message
+                : "Could not check the Jobs folder";
+          for (const file of pending) {
+            await markFailed(
+              file,
+              message,
+              error instanceof DriveError ? error.status : 0,
+              error instanceof DriveError ? error.reason : undefined,
+            );
+          }
+          await refreshBatchStatus(batch.id);
+          emit();
+          continue;
+        }
+      }
       try {
         files = await ensureAssignedNames(batch, files);
       } catch (error) {
@@ -433,6 +487,7 @@ function queuedForRetry(file: QueueFile): QueueFile {
     error: undefined,
     errorReason: undefined,
     permanentFailure: undefined,
+    retryAttempt: 0,
     nextRetryAt: undefined,
     claimOwner: undefined,
     claimExpiresAt: undefined,

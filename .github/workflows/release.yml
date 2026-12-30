@@ -50,14 +50,16 @@ jobs:
         env:
           VITE_BASE: /job-photo-cam/
           VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
-        run: npm run build
+          VITE_JOBS_ROOT_ID: ${{ vars.VITE_JOBS_ROOT_ID }}
+        run: npm run build:release
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
       - name: Rebuild production after browser tests
         env:
           VITE_BASE: /job-photo-cam/
           VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
-        run: npm run build
+          VITE_JOBS_ROOT_ID: ${{ vars.VITE_JOBS_ROOT_ID }}
+        run: npm run build:release
       - name: Deploy production while keeping preview
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
